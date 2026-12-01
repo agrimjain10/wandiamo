@@ -1,4 +1,4 @@
-"""Local starter routes for a useful workspace when the AI provider is unavailable.
+"""Local starter routes for a useful workspace when external route generation is unavailable.
 These are planning ideas, not verified inventory or live price quotations.
 """
 ROUTES = {
@@ -34,7 +34,7 @@ def enrich(trip, plan):
         plan['packing_list']+=['Warm layers and a windproof jacket','Sturdy walking shoes with good grip']
         plan['tips'].append('Mountain weather and road access can change. Confirm conditions locally before longer outings.')
     plan['tips'].append('Check entry rules, ticket prices, and opening hours for each place before visiting.')
-    plan['booking_guidance']='This locally curated starter route is available when Gemini cannot respond. All costs are rough planning allowances. Check current provider prices, opening hours, road conditions, and availability before booking.'
+    plan['booking_guidance']='This locally curated starter route is ready for customization. All costs are rough planning allowances. Check current provider prices, opening hours, road conditions, and availability before booking.'
     return detailed_sections(trip, plan, base, key=='mountain')
 
 def detailed_sections(trip, plan, base, mountain=False):

@@ -1,4 +1,4 @@
-"""Small structured AI tools, separate from itinerary mutation and image generation."""
+"""Structured brief parser and trip adviser tools, separate from itinerary mutation."""
 import json
 import os
 import re
@@ -117,7 +117,7 @@ def _heuristic_understand(message: str) -> dict:
     }
     found_interests = [k for k, words in interest_map.items() if any(w in lower for w in words)]
 
-    note = 'Parsed using smart local extractor (set GEMINI_API_KEY in backend/.env for full AI parsing). Please pick travel dates and verify budget.'
+    note = 'Parsed from your trip brief. Please pick travel dates and verify budget before creating your trip.'
     return TripDraft(
         origin=origin,
         destination=destination,
@@ -153,7 +153,7 @@ def _heuristic_answer(trip, message: str) -> str:
         "3. Live checks: Open the Map & weather or Rail & stays tabs in this workspace for station codes and forecasts, and verify live fares directly with operators before paying."
     )
     parts.append(
-        "(Tip: Add GEMINI_API_KEY to backend/.env for deeper conversational AI responses, or switch to Edit my itinerary above to modify stops directly.)"
+        "(Tip: Switch to Edit my itinerary above anytime to add, reorder, or customize stops directly.)"
     )
     return "\n\n".join(parts)
 
@@ -161,7 +161,7 @@ def _heuristic_answer(trip, message: str) -> str:
 def _structured(prompt, schema):
     key = os.getenv('GEMINI_API_KEY', '').strip()
     if not key:
-        raise AIUnavailable('AI is not configured. You can still fill the form and edit your saved trip.')
+        raise AIUnavailable('Automated planning service is not configured yet. You can still fill the form and edit your saved trip.')
     model = os.getenv('GEMINI_MODEL', 'gemini-3.1-flash-lite').strip()
     try:
         with genai.Client(api_key=key, http_options=types.HttpOptions(timeout=14000, retry_options=types.HttpRetryOptions(attempts=1))) as client:
@@ -177,7 +177,7 @@ def _structured(prompt, schema):
             )
         return schema.model_validate_json(response.text).model_dump(mode='json')
     except Exception:
-        raise AIUnavailable('Wandiamo could not reach its AI service just now. Your saved trip is unchanged. Please try again.') from None
+        raise AIUnavailable('Wandiamo could not reach its route planning service just now. Your saved trip is unchanged. Please try again.') from None
 
 
 def understand_trip(message):

@@ -18,7 +18,7 @@ function mergePacking(list: string[]): string[] {
     const item = raw.trim();
     if (!item) continue;
     const norm = item.toLowerCase();
-    // Avoid near-duplicate essentials from starter/AI output
+    // Avoid near-duplicate essentials from starter/route output
     if (
       seen.has(norm) ||
       (norm.includes('government id') && Array.from(seen).some((s) => s.includes('government id'))) ||

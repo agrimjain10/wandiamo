@@ -95,7 +95,7 @@ export default function Dashboard() {
     <>
       {error && <div className="alert error">{error}</div>}
 
-      {/* Top Quick Escape Stories Strip (Fresh AI destinations) */}
+      {/* Top Quick Escape Stories Strip */}
       <section className="bento-stories" aria-label="Quick start destinations">
         {destinations.slice(0, 6).map((place, index) => (
           <Link

@@ -460,7 +460,7 @@ def trip_stays(trip_id: int, user: User = Depends(get_current_user), db: Session
 def trip_visual(trip_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     owned_trip(trip_id,user,db)
     visual=db.get(TripVisual,trip_id)
-    return {'available':bool(os.getenv('GEMINI_IMAGE_API_KEY') or os.getenv('GEMINI_API_KEY')), 'image':('data:image/jpeg;base64,'+visual.image_base64) if visual and visual.image_base64 else None, 'label':'AI-generated destination inspiration', 'state':visual.state if visual else 'empty'}
+    return {'available':bool(os.getenv('GEMINI_IMAGE_API_KEY') or os.getenv('GEMINI_API_KEY')), 'image':('data:image/jpeg;base64,'+visual.image_base64) if visual and visual.image_base64 else None, 'label':'Custom destination inspiration', 'state':visual.state if visual else 'empty'}
 
 @app.post('/api/trips/{trip_id}/visual')
 def create_trip_visual(trip_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):

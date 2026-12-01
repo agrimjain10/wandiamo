@@ -237,8 +237,8 @@ def _sample_plan(trip, reason: str = "") -> dict:
         "budget_breakdown": budget,
         "packing_list": ["Weather-appropriate clothing", "Daypack for local walks", "Basic first aid and sunscreen", "Offline map & booking copies"],
         "tips": ["Check current opening hours before setting out.", "Keep some unscheduled time for rest and local discoveries.", "Confirm local transport and provider prices before paying."],
-        "booking_guidance": "This is a sample planning outline because Gemini was unavailable. It contains no live hotel, flight, map, or weather data; replace estimates with current provider prices before booking.",
-        "_meta": {"source": "sample", "reason": reason or "Gemini unavailable"},
+        "booking_guidance": "This is a structured sample planning outline. It contains no live hotel, flight, map, or weather data; replace estimates with current provider prices before booking.",
+        "_meta": {"source": "sample", "reason": reason or "Planner fallback"},
     })
 
 
@@ -290,7 +290,7 @@ def update_plan(current_plan: dict, message: str, trip) -> dict:
         return _try_gemini(prompt, trip, expected_days)
     except Exception as exc:
         unchanged = dict(current_plan)
-        unchanged["_meta"] = {"source": "sample", "reason": "Update could not reach Gemini"}
-        unchanged["booking_guidance"] = "Gemini was unavailable, so your saved plan was left unchanged. Try the change again later. Confirm all estimates with current providers."
+        unchanged["_meta"] = {"source": "sample", "reason": "Update service unavailable"}
+        unchanged["booking_guidance"] = "The update service was unavailable, so your saved plan was left unchanged. Try the change again later and confirm all estimates with current providers."
         logger.warning("Keeping current plan after update failure (error type %s)", type(exc).__name__)
         return unchanged
