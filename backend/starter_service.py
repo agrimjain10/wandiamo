@@ -31,7 +31,7 @@ def enrich(trip, plan):
             activity['location']=place+', '+base
     plan['stay_recommendations'][0]['area']={'mountain':'Old Manali or central Manali','goa':'Panjim or Candolim','jaipur':'C-Scheme or Bani Park','udaipur':'Old city or Fateh Sagar area','rishikesh':'Tapovan','shimla':'Mall Road outskirts'}.get(key,base)
     if key in ('mountain','shimla'):
-        plan['packing_list']+=['Warm layers and a windproof jacket','Shoes with good grip']
+        plan['packing_list']+=['Warm layers and a windproof jacket','Sturdy walking shoes with good grip']
         plan['tips'].append('Mountain weather and road access can change. Confirm conditions locally before longer outings.')
     plan['tips'].append('Check entry rules, ticket prices, and opening hours for each place before visiting.')
     plan['booking_guidance']='This locally curated starter route is available when Gemini cannot respond. All costs are rough planning allowances. Check current provider prices, opening hours, road conditions, and availability before booking.'

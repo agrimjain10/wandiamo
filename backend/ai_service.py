@@ -235,7 +235,7 @@ def _sample_plan(trip, reason: str = "") -> dict:
             "booking_tip": "Confirm routes and rates with current local services.",
         }],
         "budget_breakdown": budget,
-        "packing_list": ["Government ID and booking details", "Weather-appropriate clothing", "Daily medication and basic first aid", "Charging cable and power adapter"],
+        "packing_list": ["Weather-appropriate clothing", "Daypack for local walks", "Basic first aid and sunscreen", "Offline map & booking copies"],
         "tips": ["Check current opening hours before setting out.", "Keep some unscheduled time for rest and local discoveries.", "Confirm local transport and provider prices before paying."],
         "booking_guidance": "This is a sample planning outline because Gemini was unavailable. It contains no live hotel, flight, map, or weather data; replace estimates with current provider prices before booking.",
         "_meta": {"source": "sample", "reason": reason or "Gemini unavailable"},

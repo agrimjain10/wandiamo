@@ -13,7 +13,10 @@ for name in filter(None, files):
         continue
     if path.suffix.lower() in {'.png', '.jpg', '.jpeg', '.ico', '.woff', '.woff2'}:
         continue
-    content = (root / name).read_text(encoding='utf-8', errors='replace')
+    full_path = root / name
+    if not full_path.is_file():
+        continue
+    content = full_path.read_text(encoding='utf-8', errors='replace')
     for pattern in [r'AIza[0-9A-Za-z_-]{35}', r'gh[pousr]_[A-Za-z0-9]{30,}', r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----']:
         if re.search(pattern, content):
             problems.append(name + ': possible credential')

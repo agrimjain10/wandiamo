@@ -25,6 +25,7 @@ class WorkspaceFlows(unittest.TestCase):
         self.background.start()
         self.ai = patch.object(main, 'generate_plan', _sample_plan)
         self.ai.start()
+        main._RATE_BUCKETS.clear()
         self.client = TestClient(main.app)
         self.owner = self.register('owner@example.com')
         self.other = self.register('other@example.com')
@@ -344,6 +345,26 @@ class WorkspaceFlows(unittest.TestCase):
             second=client.models.generate_content.call_args_list[1].kwargs
             self.assertEqual(second['model'],'primary-test')
             self.assertIn('Budget mismatch',second['contents'])
+
+    def test_validation_hardening_and_account_deletion(self):
+        # Whitespace-only registration & blank expense/title rejected
+        self.assertEqual(self.client.post('/api/register', json={'email': 'blank@example.com', 'password': '        ', 'name': '   '}).status_code, 422)
+        self.assertEqual(self.client.patch('/api/me', headers=self.owner, json={'name': '   '}).status_code, 422)
+        self.assertEqual(self.client.patch(self.url + '/workspace', headers=self.owner, json={'expenses': [{'title': '   ', 'amount': 50}]}).status_code, 400)
+        self.assertEqual(self.client.post(self.url + '/ask', headers=self.owner, json={'message': '   '}).status_code, 400)
+
+        # Wrong password cannot delete account; correct password deletes user and owned trips
+        self.assertEqual(self.client.request('DELETE', '/api/me', headers=self.owner, json={'current_password': 'wrong-password'}).status_code, 400)
+        deleted = self.client.request('DELETE', '/api/me', headers=self.owner, json={'current_password': 'A good long passphrase 123'})
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(self.client.get('/api/me', headers=self.owner).status_code, 401)
+        self.assertEqual(self.client.post('/api/login', json={'email': 'owner@example.com', 'password': 'A good long passphrase 123'}).status_code, 401)
+
+    def test_weather_label_mapping(self):
+        import weather_service
+        self.assertEqual(weather_service.weather_label(0), 'Clear sky')
+        self.assertEqual(weather_service.weather_label(63), 'Rain showers')
+        self.assertEqual(weather_service.weather_label(None), 'Current conditions')
 
 if __name__ == '__main__':
     unittest.main()

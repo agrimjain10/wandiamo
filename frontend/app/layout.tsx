@@ -1,13 +1,39 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
+import { JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
-import './wandiamo.css';
-import './expedition.css';
-import './sage-system.css';
-import './reference-composition.css';
-import './travel-desk.css';
-import './unified-product.css';
 import AppShell from '@/components/AppShell';
-const inter=Inter({subsets:['latin'],display:'swap'});
-export const metadata:Metadata={title:'Wandiamo — Go where you feel alive',description:'Find your next escape from your city, time and budget. Discover destinations, plan journeys, compare stays and keep every detail together.'};
-export default function RootLayout({children}:{children:React.ReactNode}){return <html lang="en" suppressHydrationWarning data-scroll-behavior="smooth"><body className={inter.className}><AppShell>{children}</AppShell></body></html>;}
+
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-sans',
+  display: 'swap',
+});
+
+const jetbrains = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  variable: '--font-mono',
+  display: 'swap',
+});
+
+export const metadata: Metadata = {
+  title: 'Wandiamo — Route, Budget & Travel Workspace',
+  description:
+    'Turn travel ideas into practical day-by-day itineraries with route logistics, group budget splits, station & stay research, packing checklists, and live weather.',
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html
+      lang="en"
+      suppressHydrationWarning
+      data-scroll-behavior="smooth"
+      className={`${jakarta.variable} ${jetbrains.variable}`}
+    >
+      <body>
+        <AppShell>{children}</AppShell>
+      </body>
+    </html>
+  );
+}

@@ -1,14 +1,17 @@
 import json
 import logging
+import math
 import os
 import secrets
-from datetime import datetime, timedelta
+import time
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).with_name('.env'), encoding='utf-8-sig')
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Response, Query
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 from database import Base, engine, get_db, SessionLocal
@@ -24,6 +27,23 @@ from visual_service import generate_destination_visual, VisualUnavailable
 from sqlalchemy.exc import IntegrityError
 
 logger = logging.getLogger('tripgenie')
+_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _rate_limit(key: str, limit: int, window_seconds: int = 60):
+    now = time.monotonic()
+    bucket = [ts for ts in _RATE_BUCKETS[key] if now - ts < window_seconds]
+    if len(bucket) >= limit:
+        _RATE_BUCKETS[key] = bucket
+        raise HTTPException(429, 'Too many requests in a short window. Please wait a moment and try again.')
+    bucket.append(now)
+    _RATE_BUCKETS[key] = bucket
+    if len(_RATE_BUCKETS) > 1000:
+        _RATE_BUCKETS.clear()
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
     additions = {'travel_mode': "VARCHAR DEFAULT 'Flexible'", 'origin': 'VARCHAR', 'travelers': 'INTEGER NOT NULL DEFAULT 1', 'trip_brief': "TEXT DEFAULT ''", 'status': "VARCHAR DEFAULT 'draft'", 'workspace_json': "TEXT DEFAULT '{}'", 'public_slug': 'VARCHAR', 'updated_at': 'TIMESTAMP'}
@@ -43,7 +63,7 @@ def owned_trip(trip_id, user, db):
     trip = db.query(Trip).filter(Trip.id == trip_id, Trip.user_id == user.id).first()
     if not trip:
         raise HTTPException(404, 'Trip not found')
-    if trip.status in ('generating', 'updating') and trip.updated_at and datetime.utcnow() - trip.updated_at > timedelta(seconds=95):
+    if trip.status in ('generating', 'updating') and trip.updated_at and _utcnow() - trip.updated_at > timedelta(seconds=95):
         trip.status = 'planned' if trip.plan_json else 'draft'
         db.commit()
     return trip
@@ -65,12 +85,12 @@ def run_planning(trip_id, action, message='', job_token=''):
                 return
             trip.plan_json = json.dumps(plan, ensure_ascii=False)
             trip.status = 'planned'
-            trip.updated_at = datetime.utcnow()
+            trip.updated_at = _utcnow()
             state = workspace(trip)
             state.pop('_job', None)
             if action == 'chat':
                 success = plan.get('_meta', {}).get('source') == 'gemini'
-                state.setdefault('chat', []).append({'role': 'assistant', 'content': 'Your itinerary has been updated. Take a look at the itinerary and budget tabs.' if success else 'I could not reach the planning service. Your existing itinerary is safe. You can edit activities directly or try again in a moment.', 'at': datetime.utcnow().isoformat()})
+                state.setdefault('chat', []).append({'role': 'assistant', 'content': 'Your itinerary has been updated. Take a look at the itinerary and budget tabs.' if success else 'I could not reach the planning service. Your existing itinerary is safe. You can edit activities directly or try again in a moment.', 'at': _utcnow().isoformat()})
             trip.workspace_json = json.dumps(state)
             db.commit()
         except Exception as exc:
@@ -88,7 +108,9 @@ def health():
 
 
 @app.post('/api/register', response_model=TokenOut, status_code=201)
-def register(payload: UserCreate, db: Session = Depends(get_db)):
+def register(payload: UserCreate, request: Request, db: Session = Depends(get_db)):
+    host = request.client.host if request.client else 'unknown'
+    _rate_limit(f'register:{host}', limit=30)
     if db.query(User).filter(User.email == payload.email.lower()).first():
         raise HTTPException(409, 'An account with this email already exists')
     user = User(email=payload.email.lower(), name=payload.name.strip(), password_hash=hash_password(payload.password))
@@ -97,7 +119,9 @@ def register(payload: UserCreate, db: Session = Depends(get_db)):
 
 
 @app.post('/api/login', response_model=TokenOut)
-def login(payload: LoginIn, db: Session = Depends(get_db)):
+def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
+    host = request.client.host if request.client else 'unknown'
+    _rate_limit(f'login:{host}', limit=30)
     user = db.query(User).filter(User.email == payload.email.lower()).first()
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(401, 'Email or password is incorrect')
@@ -113,6 +137,14 @@ class ProfileUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     preferences: dict = Field(default_factory=dict)
 
+    @field_validator('name')
+    @classmethod
+    def non_empty_name(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError('Please enter your name')
+        return trimmed
+
 
 @app.patch('/api/me')
 def update_me(payload: ProfileUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -126,6 +158,13 @@ class PasswordUpdate(BaseModel):
     current_password: str
     password: str = Field(min_length=8, max_length=128)
 
+    @field_validator('password')
+    @classmethod
+    def non_blank_password(cls, value: str) -> str:
+        if len(value.strip()) < 8:
+            raise ValueError('Password must contain at least 8 non-space characters')
+        return value
+
 
 @app.post('/api/me/password')
 def password(payload: PasswordUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -134,6 +173,19 @@ def password(payload: PasswordUpdate, user: User = Depends(get_current_user), db
     user.password_hash = hash_password(payload.password)
     db.commit()
     return {'message': 'Password updated'}
+
+
+class AccountDelete(BaseModel):
+    current_password: str
+
+
+@app.delete('/api/me')
+def delete_me(payload: AccountDelete, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(400, 'Current password is incorrect')
+    db.delete(user)
+    db.commit()
+    return {'message': 'Account deleted'}
 
 
 @app.get('/api/trips')
@@ -145,7 +197,7 @@ def list_trips(user: User = Depends(get_current_user), db: Session = Depends(get
 def create_trip(payload: TripCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if (payload.end_date - payload.start_date).days > 20:
         raise HTTPException(400, 'Choose a trip of 21 days or fewer')
-    trip = Trip(user_id=user.id, destination=payload.destination, origin=payload.origin, travel_mode=payload.travel_mode, start_date=payload.start_date.isoformat(), end_date=payload.end_date.isoformat(), travelers=payload.travelers, budget=payload.budget, interests=payload.interests.strip(), trip_brief=payload.trip_brief.strip(), status='draft', workspace_json='{}', updated_at=datetime.utcnow())
+    trip = Trip(user_id=user.id, destination=payload.destination, origin=payload.origin, travel_mode=payload.travel_mode, start_date=payload.start_date.isoformat(), end_date=payload.end_date.isoformat(), travelers=payload.travelers, budget=payload.budget, interests=payload.interests.strip(), trip_brief=payload.trip_brief.strip(), status='draft', workspace_json='{}', updated_at=_utcnow())
     db.add(trip); db.commit(); db.refresh(trip)
     return TripOut.from_trip(trip)
 
@@ -167,19 +219,24 @@ def edit_trip(trip_id: int, payload: TripEdit, user: User = Depends(get_current_
     if trip.status in ('generating', 'updating'):
         raise HTTPException(409, 'Wait for planning to finish or cancel the update first')
     if payload.title is not None:
-        state = workspace(trip); state['title'] = payload.title.strip(); trip.workspace_json = json.dumps(state)
+        trimmed = payload.title.strip()
+        if not trimmed:
+            raise HTTPException(400, 'Trip name cannot be empty')
+        state = workspace(trip); state['title'] = trimmed; trip.workspace_json = json.dumps(state)
     if payload.status:
         if payload.status not in ('draft', 'planned', 'archived'):
             raise HTTPException(400, 'Invalid trip status')
         trip.status = payload.status
     if payload.plan is not None:
         try:
-            Itinerary.model_validate(payload.plan)
+            validated = Itinerary.model_validate(payload.plan).model_dump()
         except ValueError:
             raise HTTPException(422, 'Please complete the activity name, time, location, and nonnegative cost')
-        trip.plan_json = json.dumps(payload.plan, ensure_ascii=False)
+        if '_meta' in payload.plan and isinstance(payload.plan['_meta'], dict):
+            validated['_meta'] = payload.plan['_meta']
+        trip.plan_json = json.dumps(validated, ensure_ascii=False)
         trip.status = 'planned'
-    trip.updated_at = datetime.utcnow(); db.commit(); db.refresh(trip)
+    trip.updated_at = _utcnow(); db.commit(); db.refresh(trip)
     return TripOut.from_trip(trip)
 
 
@@ -196,10 +253,24 @@ def update_workspace(trip_id: int, payload: WorkspaceUpdate, user: User = Depend
     changes = payload.model_dump(exclude_none=True)
     if len(changes.get('expenses', [])) > 500 or len(changes.get('checked', [])) > 1000:
         raise HTTPException(400, 'Too many entries')
-    for entry in changes.get('expenses', []):
-        if not isinstance(entry.get('amount'), (int, float)) or entry['amount'] < 0 or not isinstance(entry.get('title'), str):
-            raise HTTPException(400, 'Expense needs a name and nonnegative amount')
-    state.update(changes); trip.workspace_json = json.dumps(state); db.commit(); db.refresh(trip)
+    if 'checked' in changes:
+        changes['checked'] = [str(item)[:300] for item in changes['checked'] if isinstance(item, str) and item.strip()]
+    if 'expenses' in changes:
+        clean_expenses = []
+        for entry in changes['expenses']:
+            title = entry.get('title')
+            amount = entry.get('amount')
+            if not isinstance(title, str) or not title.strip() or not isinstance(amount, (int, float)) or isinstance(amount, bool) or not math.isfinite(amount) or amount < 0:
+                raise HTTPException(400, 'Expense needs a name and nonnegative amount')
+            clean_expenses.append({
+                'id': str(entry.get('id') or secrets.token_hex(6))[:64],
+                'title': title.strip()[:150],
+                'category': str(entry.get('category') or 'Misc')[:40],
+                'amount': round(float(amount), 2),
+                'paid_by': str(entry.get('paid_by') or 'Me').strip()[:80] or 'Me',
+            })
+        changes['expenses'] = clean_expenses
+    state.update(changes); trip.workspace_json = json.dumps(state); trip.updated_at = _utcnow(); db.commit(); db.refresh(trip)
     return TripOut.from_trip(trip)
 
 
@@ -212,20 +283,21 @@ def delete_trip(trip_id: int, user: User = Depends(get_current_user), db: Sessio
 @app.post('/api/trips/{trip_id}/duplicate', status_code=201)
 def duplicate(trip_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     trip = owned_trip(trip_id, user, db)
-    copy = Trip(user_id=user.id, destination=trip.destination, origin=trip.origin, travel_mode=trip.travel_mode, start_date=trip.start_date, end_date=trip.end_date, travelers=trip.travelers, budget=trip.budget, interests=trip.interests, trip_brief=trip.trip_brief, plan_json=trip.plan_json, status='planned' if trip.plan_json else 'draft', workspace_json=json.dumps({'title': (workspace(trip).get('title') or trip.destination) + ' (copy)'}), updated_at=datetime.utcnow())
+    copy = Trip(user_id=user.id, destination=trip.destination, origin=trip.origin, travel_mode=trip.travel_mode, start_date=trip.start_date, end_date=trip.end_date, travelers=trip.travelers, budget=trip.budget, interests=trip.interests, trip_brief=trip.trip_brief, plan_json=trip.plan_json, status='planned' if trip.plan_json else 'draft', workspace_json=json.dumps({'title': (workspace(trip).get('title') or trip.destination) + ' (copy)'}), updated_at=_utcnow())
     db.add(copy); db.commit(); db.refresh(copy)
     return TripOut.from_trip(copy)
 
 
 @app.post('/api/trips/{trip_id}/generate', status_code=202)
 def generate(trip_id: int, tasks: BackgroundTasks, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _rate_limit(f'ai:user:{user.id}', limit=20)
     trip = owned_trip(trip_id, user, db)
     if trip.status not in ('generating', 'updating'):
         if not trip.plan_json:
             trip.plan_json = json.dumps(_sample_plan(trip))
         state = workspace(trip); token = secrets.token_urlsafe(12); state['_job'] = token
         trip.workspace_json = json.dumps(state)
-        trip.status = 'generating'; trip.updated_at = datetime.utcnow(); db.commit()
+        trip.status = 'generating'; trip.updated_at = _utcnow(); db.commit()
         tasks.add_task(run_planning, trip.id, 'generate', '', token)
     return TripOut.from_trip(trip)
 
@@ -234,12 +306,13 @@ def generate(trip_id: int, tasks: BackgroundTasks, user: User = Depends(get_curr
 def cancel(trip_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     trip = owned_trip(trip_id, user, db)
     state = workspace(trip); state.pop('_job', None); trip.workspace_json = json.dumps(state)
-    trip.status = 'planned' if trip.plan_json else 'draft'; db.commit()
+    trip.status = 'planned' if trip.plan_json else 'draft'; trip.updated_at = _utcnow(); db.commit()
     return TripOut.from_trip(trip)
 
 
 @app.post('/api/trips/{trip_id}/chat', status_code=202)
 def chat(trip_id: int, payload: ChatIn, tasks: BackgroundTasks, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _rate_limit(f'ai:user:{user.id}', limit=20)
     trip = owned_trip(trip_id, user, db)
     if not trip.plan_json:
         raise HTTPException(400, 'Create an itinerary before requesting a change')
@@ -248,10 +321,10 @@ def chat(trip_id: int, payload: ChatIn, tasks: BackgroundTasks, user: User = Dep
     if not payload.message.strip():
         raise HTTPException(400, 'Enter a message first')
     state = workspace(trip)
-    state.setdefault('chat', []).append({'role': 'user', 'content': payload.message.strip(), 'at': datetime.utcnow().isoformat()})
+    state.setdefault('chat', []).append({'role': 'user', 'content': payload.message.strip(), 'at': _utcnow().isoformat()})
     state['chat'] = state['chat'][-100:]
     token = secrets.token_urlsafe(12); state['_job'] = token
-    trip.workspace_json = json.dumps(state); trip.status = 'updating'; trip.updated_at = datetime.utcnow(); db.commit()
+    trip.workspace_json = json.dumps(state); trip.status = 'updating'; trip.updated_at = _utcnow(); db.commit()
     tasks.add_task(run_planning, trip.id, 'chat', payload.message.strip(), token)
     return TripOut.from_trip(trip)
 
@@ -303,7 +376,7 @@ def calendar(trip_id: int, user: User = Depends(get_current_user), db: Session =
             except ValueError:
                 clock = '100000'
             start = datetime.strptime(day_date.replace('-', '') + 'T' + clock, '%Y%m%dT%H%M%S')
-            lines.extend(['BEGIN:VEVENT', f'UID:{trip.id}-{day["day"]}-{index}@wandiamo.local', 'DTSTAMP:' + datetime.utcnow().strftime('%Y%m%dT%H%M%SZ'), 'DTSTART:' + start.strftime('%Y%m%dT%H%M%S'), 'DTEND:' + (start+timedelta(hours=1)).strftime('%Y%m%dT%H%M%S'), 'SUMMARY:' + clean(activity['activity']), 'LOCATION:' + clean(activity.get('location', trip.destination)), 'END:VEVENT'])
+            lines.extend(['BEGIN:VEVENT', f'UID:{trip.id}-{day["day"]}-{index}@wandiamo.local', 'DTSTAMP:' + _utcnow().strftime('%Y%m%dT%H%M%SZ'), 'DTSTART:' + start.strftime('%Y%m%dT%H%M%S'), 'DTEND:' + (start+timedelta(hours=1)).strftime('%Y%m%dT%H%M%S'), 'SUMMARY:' + clean(activity['activity']), 'LOCATION:' + clean(activity.get('location', trip.destination)), 'END:VEVENT'])
     lines.append('END:VCALENDAR')
     return Response('\r\n'.join(lines)+'\r\n', media_type='text/calendar', headers={'Content-Disposition': f'attachment; filename="wandiamo-{trip.id}.ics"'})
 
@@ -311,6 +384,7 @@ def calendar(trip_id: int, user: User = Depends(get_current_user), db: Session =
 @app.get('/api/trips/{trip_id}/travel-info')
 def travel_info(trip_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     import httpx
+    from weather_service import weather_label
     trip = owned_trip(trip_id, user, db)
     try:
         with httpx.Client(timeout=7) as client:
@@ -322,9 +396,15 @@ def travel_info(trip_id: int, user: User = Depends(get_current_user), db: Sessio
             if not places:
                 return {'available': False, 'message': 'Map location was not found. Try the map search link.'}
             place = places[0]
-            response = client.get('https://api.open-meteo.com/v1/forecast', params={'latitude': place['latitude'], 'longitude': place['longitude'], 'daily': 'temperature_2m_max,temperature_2m_min,precipitation_probability_max', 'forecast_days': 7, 'timezone': 'auto'})
+            response = client.get('https://api.open-meteo.com/v1/forecast', params={'latitude': place['latitude'], 'longitude': place['longitude'], 'current': 'temperature_2m,weather_code', 'daily': 'temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code', 'forecast_days': 7, 'timezone': 'auto'})
             response.raise_for_status()
-            return {'available': True, 'location': place, 'weather': response.json().get('daily', {}), 'message': 'Current 7-day forecast, not a forecast for dates further ahead.', 'attribution': 'Weather data by Open-Meteo. Map by OpenStreetMap contributors.'}
+            payload = response.json()
+            daily = payload.get('daily', {})
+            codes = daily.get('weather_code') or []
+            daily['conditions'] = [weather_label(c) for c in codes]
+            cur = payload.get('current') or {}
+            current_summary = {'temperature': round(cur['temperature_2m']), 'condition': weather_label(cur.get('weather_code'))} if isinstance(cur.get('temperature_2m'), (int, float)) else None
+            return {'available': True, 'location': place, 'current': current_summary, 'weather': daily, 'message': 'Current 7-day forecast, not a forecast for dates further ahead.', 'attribution': 'Weather data by Open-Meteo. Map by OpenStreetMap contributors.'}
     except httpx.HTTPError:
         return {'available': False, 'message': 'Live weather is temporarily unavailable. Your saved itinerary is still available.'}
 
@@ -388,7 +468,7 @@ def create_trip_visual(trip_id: int, user: User = Depends(get_current_user), db:
     visual=db.get(TripVisual,trip_id)
     if visual and visual.image_base64:
         return trip_visual(trip_id,user,db)
-    now=datetime.utcnow()
+    now = _utcnow()
     if visual and now-visual.requested_at<timedelta(seconds=60):
         raise HTTPException(429,'An image was requested recently. Wait one minute before trying again.')
     daily=db.query(TripVisual).join(Trip,Trip.id==TripVisual.trip_id).filter(Trip.user_id==user.id,TripVisual.requested_at>=now-timedelta(days=1)).count()
@@ -415,28 +495,34 @@ def create_trip_visual(trip_id: int, user: User = Depends(get_current_user), db:
 
 
 @app.get('/api/destination-weather')
-def weather_preview(city: Literal['Manali','Goa','Jaipur'] = 'Manali'):
+def weather_preview(city: Literal['Spiti Valley','Pondicherry','Hampi','Shillong','Coorg','Manali','Goa','Jaipur','Alleppey','Rishikesh','Udaipur','Dharamshala'] = 'Spiti Valley'):
     from weather_service import destination_weather
     return destination_weather(city)
 
 
 @app.post('/api/ai/understand-trip')
 def ai_trip_draft(payload: ChatIn, user: User = Depends(get_current_user)):
+    _rate_limit(f'ai:user:{user.id}', limit=20)
+    if not payload.message.strip():
+        raise HTTPException(400, 'Describe your trip first')
     from concierge_service import understand_trip, AIUnavailable
-    try:return {'draft':understand_trip(payload.message),'source':'gemini'}
+    try:return {'draft':understand_trip(payload.message.strip()),'source':'gemini'}
     except AIUnavailable as exc:raise HTTPException(503,str(exc)) from None
 
 
 @app.post('/api/trips/{trip_id}/ask')
 def ask_travel_adviser(trip_id: int, payload: ChatIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _rate_limit(f'ai:user:{user.id}', limit=20)
+    if not payload.message.strip():
+        raise HTTPException(400, 'Enter a question first')
     from concierge_service import answer_trip, AIUnavailable
     trip=owned_trip(trip_id,user,db)
     history=workspace(trip).get('advice',[])
-    try:answer=answer_trip(trip,payload.message,history)
+    try:answer=answer_trip(trip,payload.message.strip(),history)
     except AIUnavailable as exc:raise HTTPException(503,str(exc)) from None
     db.refresh(trip)
     state=workspace(trip);history=state.get('advice',[])
-    now=datetime.utcnow().isoformat()
-    history.extend([{'role':'user','content':payload.message,'at':now},{'role':'assistant','content':answer,'at':now}])
+    now = _utcnow().isoformat()
+    history.extend([{'role':'user','content':payload.message.strip(),'at':now},{'role':'assistant','content':answer,'at':now}])
     state['advice']=history[-40:];trip.workspace_json=json.dumps(state,ensure_ascii=False);db.commit()
     return {'messages':state['advice'],'source':'gemini'}

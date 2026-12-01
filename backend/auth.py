@@ -1,3 +1,4 @@
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
@@ -8,7 +9,17 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import User
 
-SECRET_KEY = os.getenv("JWT_SECRET", "development-only-change-me")
+logger = logging.getLogger("tripgenie.auth")
+_DEV_FALLBACK_SECRET = "development-only-change-me"
+SECRET_KEY = os.getenv("JWT_SECRET", "").strip() or _DEV_FALLBACK_SECRET
+_IS_CLOUD = bool(os.getenv("VERCEL") or os.getenv("RENDER") or os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("ENV") == "production")
+if SECRET_KEY == _DEV_FALLBACK_SECRET:
+    if _IS_CLOUD:
+        raise RuntimeError("JWT_SECRET must be set to a secure random value in production.")
+    logger.warning("Using development fallback JWT_SECRET. Set JWT_SECRET in backend/.env before deploying.")
+elif len(SECRET_KEY) < 24 and _IS_CLOUD:
+    raise RuntimeError("JWT_SECRET must be at least 24 characters in production.")
+
 ALGORITHM = "HS256"
 pwd_context = CryptContext(schemes=["bcrypt_sha256", "bcrypt"], deprecated="auto")
 bearer = HTTPBearer(auto_error=False)

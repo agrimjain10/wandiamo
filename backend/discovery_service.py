@@ -42,15 +42,19 @@ Gangtok|Sikkim|27.33|88.61|1650|4|Nature,Culture,Adventure|MG Marg;monasteries;l
 Shillong|Meghalaya|25.58|91.89|1650|4|Nature,Food,Adventure|Ward Lake;local markets;waterfall region|lake|GHY|Guwahati; onward hill-road transfer required
 Puri|Odisha|19.81|85.83|1250|3|Beaches,Culture,Food|Puri beach;heritage streets;Konark day option|coast|PURI|Puri
 Ahmedabad|Gujarat|23.02|72.57|1350|2|History,Culture,Food|Old-city heritage;Sabarmati;local food|city|ADI|Ahmedabad Junction
-Mount Abu|Rajasthan|24.59|72.71|1500|3|Nature,Culture,Photography|Nakki Lake;Dilwara area;hill walks|lake|ABR|Abu Road; onward hill-road transfer required'''
+Mount Abu|Rajasthan|24.59|72.71|1500|3|Nature,Culture,Photography|Nakki Lake;Dilwara area;hill walks|lake|ABR|Abu Road; onward hill-road transfer required
+Spiti Valley|Himachal Pradesh|32.25|78.03|1650|6|Nature,Adventure,Photography|Key Monastery;Kaza;Chicham Bridge|spiti-valley|CDG|Chandigarh or Shimla; long high-altitude road transfer via Kinnaur or Atal Tunnel'''
 
 DESTINATIONS = []
 for row in _DATA.splitlines():
     name, region, lat, lon, daily, days, tags, sights, image, station, railhead = row.split('|')
-    DESTINATIONS.append(dict(name=name, region=region, lat=float(lat), lon=float(lon), daily=int(daily), ideal_days=int(days), tags=tags.split(','), highlights=sights.split(';'), image='/images/'+{'shimla':'mountains','rishikesh':'lake','hampi':'city','varanasi':'journey','city':'journey','udaipur':'lake'}.get(image,image)+'.jpg', station=station, railhead=railhead))
+    DESTINATIONS.append(dict(name=name, region=region, lat=float(lat), lon=float(lon), daily=int(daily), ideal_days=int(days), tags=tags.split(','), highlights=sights.split(';'), image='/images/'+{'shimla':'mountains','rishikesh':'lake','hampi':'hampi-boulders','varanasi':'journey','city':'journey','udaipur':'lake'}.get(image,image)+'.jpg', station=station, railhead=railhead))
 
 for place in DESTINATIONS:
     if place['name'] in ('Chandigarh','Dharamshala'):place['image']='/images/'+place['name'].lower()+'.jpg'
+    if place['name'] == 'Pondicherry': place['image'] = '/images/pondicherry-coast.jpg'
+    if place['name'] == 'Coorg': place['image'] = '/images/coorg-hills.jpg'
+    if place['name'] == 'Shillong': place['image'] = '/images/meghalaya-mist.jpg'
 
 HUBS = [('Delhi',28.61,77.21,'NDLS'),('Jalandhar',31.33,75.58,'JUC'),('Ludhiana',30.90,75.86,'LDH'),('Pathankot',32.27,75.65,'PTK'),('Jammu',32.73,74.86,'JAT'),('Mumbai',19.08,72.88,'CSMT'),('Pune',18.52,73.86,'PUNE'),('Bengaluru',12.97,77.59,'SBC'),('Chennai',13.08,80.27,'MAS'),('Hyderabad',17.39,78.49,'SC'),('Kolkata',22.57,88.36,'HWH'),('Dehradun',30.32,78.03,'DDN'),('Guwahati',26.14,91.74,'GHY'),('Bhopal',23.26,77.41,'BPL'),('Indore',22.72,75.86,'INDB'),('Nagpur',21.15,79.09,'NGP'),('Surat',21.17,72.83,'ST'),('Vadodara',22.31,73.18,'BRC'),('Kozhikode',11.26,75.78,'CLT'),('Thiruvananthapuram',8.52,76.94,'TVC'),('Coimbatore',11.02,76.96,'CBE'),('Madurai',9.93,78.12,'MDU'),('Patna',25.59,85.14,'PNBE'),('Ranchi',23.34,85.31,'RNC'),('Bhubaneswar',20.30,85.82,'BBS'),('Raipur',21.25,81.63,'R'),('Visakhapatnam',17.69,83.22,'VSKP')]
 PLACES = [dict(name=n,lat=a,lon=b,station=s,region='India',railhead=n) for n,a,b,s in HUBS] + DESTINATIONS

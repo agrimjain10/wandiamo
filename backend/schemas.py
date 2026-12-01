@@ -9,6 +9,21 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     name: str = Field(min_length=1, max_length=100)
 
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("Please enter your name")
+        return trimmed
+
+    @field_validator("password")
+    @classmethod
+    def valid_password(cls, value: str) -> str:
+        if not value.strip() or len(value.strip()) < 8:
+            raise ValueError("Password must contain at least 8 non-space characters")
+        return value
+
 
 class LoginIn(BaseModel):
     email: EmailStr
@@ -34,7 +49,7 @@ class TripCreate(BaseModel):
     start_date: date
     end_date: date
     travelers: int = Field(default=1, ge=1, le=20)
-    budget: Optional[float] = Field(default=None, ge=0, le=100000000)
+    budget: Optional[float] = Field(default=None, ge=0, le=100000000, allow_inf_nan=False)
     interests: str = Field(default="", max_length=500)
     trip_brief: str = Field(default="", max_length=1500)
 
@@ -48,6 +63,13 @@ class TripCreate(BaseModel):
     @classmethod
     def trim_places(cls, value):
         return value.strip() if value else value
+
+    @field_validator("destination")
+    @classmethod
+    def require_destination(cls, value: str) -> str:
+        if len(value.strip()) < 2:
+            raise ValueError("Enter a valid destination name")
+        return value.strip()
 
 
 class TripOut(BaseModel):
